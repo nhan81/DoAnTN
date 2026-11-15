@@ -2,8 +2,10 @@ import type { Request } from 'express'
 import * as XLSX from 'xlsx'
 import {
     PROBLEM_DIFFICULTIES,
+    PROBLEM_STATUSES,
     type CreateProblemInput,
     type ProblemDifficulty,
+    type ProblemStatus,
     type ProblemTestCaseInput,
     type UpdateProblemInput,
 } from './problem.schema.js'
@@ -18,8 +20,12 @@ export function buildCreateProblemInput(req: Request): CreateProblemInput {
         title: readRequiredString(body.title, 'title'),
         description: readRequiredString(body.description, 'description'),
         difficulty: readRequiredDifficulty(body.difficulty),
+        status: readOptionalStatus(body.status) ?? 'DRAFT',
+        isVip: hasOwn(body, 'isVip') ? readBoolean(body.isVip, 'isVip') : false,
         testcases,
     }
+    const companyIds = readOptionalStringArrayFromProperty(body, 'companyIds')
+    if (companyIds !== undefined) payload.companyIds = companyIds
 
     const image = readOptionalNullableStringFromProperty(body, 'image')
     if (image !== undefined) {
@@ -60,6 +66,21 @@ export function buildUpdateProblemInput(req: Request): UpdateProblemInput {
         payload.difficulty = readRequiredDifficulty(body.difficulty)
     }
 
+    if (hasOwn(body, 'status')) {
+        const status = readOptionalStatus(body.status)
+        if (status === undefined) {
+            throw new ProblemRequestError('status is required')
+        }
+        payload.status = status
+    }
+
+    if (hasOwn(body, 'isVip')) {
+        payload.isVip = readBoolean(body.isVip, 'isVip')
+    }
+
+    const companyIds = readOptionalStringArrayFromProperty(body, 'companyIds')
+    if (companyIds !== undefined) payload.companyIds = companyIds
+
     const image = readOptionalNullableStringFromProperty(body, 'image')
     if (hasOwn(body, 'image')) {
         payload.image = image ?? null
@@ -92,6 +113,9 @@ export function ensureUpdatePayloadHasChanges(payload: UpdateProblemInput): void
         payload.title !== undefined ||
         payload.description !== undefined ||
         payload.difficulty !== undefined ||
+        payload.status !== undefined ||
+        payload.isVip !== undefined ||
+        payload.companyIds !== undefined ||
         payload.image !== undefined ||
         payload.tags !== undefined ||
         payload.topics !== undefined ||
@@ -186,6 +210,15 @@ function readRequiredDifficulty(value: unknown): ProblemDifficulty {
     }
 
     return normalized as ProblemDifficulty
+}
+
+function readOptionalStatus(value: unknown): ProblemStatus | undefined {
+    if (value === undefined || value === null || value === '') return undefined
+    const normalized = typeof value === 'string' ? value.trim().toUpperCase() : ''
+    if (!PROBLEM_STATUSES.includes(normalized as ProblemStatus)) {
+        throw new ProblemRequestError(`status must be one of: ${PROBLEM_STATUSES.join(', ')}`)
+    }
+    return normalized as ProblemStatus
 }
 
 function readOptionalNullableStringFromProperty(

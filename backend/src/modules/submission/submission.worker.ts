@@ -45,7 +45,11 @@ async function handleSubmissionJob(payload: SubmissionJobPayload): Promise<void>
     console.log(`[Worker] Processing submissionId=${submissionId} lang=${language}`)
 
     // Bước 1: Chuyển sang RUNNING
-    await markSubmissionRunning(submissionId)
+    const claimed = await markSubmissionRunning(submissionId)
+    if (!claimed) {
+        console.log(`[Worker] Skipping duplicate or terminal submissionId=${submissionId}`)
+        return
+    }
 
     // Bước 2: Lấy test cases (bao gồm hidden) — chỉ worker được phép làm việc này
     const testCases = await getTestCasesByProblemId(problemId)
@@ -74,7 +78,11 @@ async function handleSubmissionJob(payload: SubmissionJobPayload): Promise<void>
     const judgeResult = judge(executionResult, hiddenIds)
 
     // Bước 5: Ghi kết quả vào DB (submission + execution logs) bằng transaction
-    await saveSubmissionResult(submissionId, judgeResult)
+    const saved = await saveSubmissionResult(submissionId, judgeResult)
+    if (!saved) {
+        console.log(`[Worker] Result not applied because submissionId=${submissionId} is no longer RUNNING`)
+        return
+    }
 
     console.log(
         `[Worker] Done submissionId=${submissionId} ` +

@@ -5,14 +5,25 @@ vi.mock('../../src/modules/submission/submission.repo.js', () => ({
     markSubmissionFailed: vi.fn(),
 }))
 
+vi.mock('../../src/modules/problem/problem.repo.js', () => ({
+    getProblemById: vi.fn(),
+}))
+
 vi.mock('../../src/shared/queue.js', () => ({
     publishJob: vi.fn(),
     QUEUES: { SUBMISSION: 'submission_queue' },
 }))
 
+vi.mock('../../src/modules/vip/vip.service.js', () => ({
+    getVipStatus: vi.fn().mockResolvedValue({ active: false, expiresAt: null }),
+}))
+
 import { submitCode } from '../../src/modules/submission/submission.service.js'
 import { createSubmission, markSubmissionFailed } from '../../src/modules/submission/submission.repo.js'
 import { publishJob } from '../../src/shared/queue.js'
+import { getProblemById } from '../../src/modules/problem/problem.repo.js'
+import { getVipStatus } from '../../src/modules/vip/vip.service.js'
+import { ProblemStatus } from '../../src/generated/prisma/client.js'
 
 const validRequest = {
     userId: 'user-123',
@@ -35,6 +46,8 @@ describe('submitCode()', () => {
         vi.clearAllMocks()
         vi.mocked(createSubmission).mockResolvedValue(mockSubmission as any)
         vi.mocked(markSubmissionFailed).mockResolvedValue(undefined as any)
+        vi.mocked(getProblemById).mockResolvedValue({ status: ProblemStatus.PUBLISHED } as any)
+        vi.mocked(getVipStatus).mockResolvedValue({ active: false, expiresAt: null })
         vi.mocked(publishJob).mockResolvedValue(true)
     })
 
@@ -45,6 +58,28 @@ describe('submitCode()', () => {
             expect(result.submissionId).toBe('sub-789')
             expect(result.status).toBe('PENDING')
             expect(result.message).toContain('submissionId')
+        })
+
+        it('rejects submissions for non-published problems', async () => {
+            vi.mocked(getProblemById).mockResolvedValue({ status: ProblemStatus.DRAFT } as any)
+
+            await expect(submitCode(validRequest)).rejects.toMatchObject({
+                statusCode: 404,
+                code: 'PROBLEM_NOT_PUBLISHED',
+            })
+            expect(createSubmission).not.toHaveBeenCalled()
+        })
+
+        it('blocks submissions to VIP problems unless membership is active', async () => {
+            vi.mocked(getProblemById).mockResolvedValue({ status: ProblemStatus.PUBLISHED, isVip: true } as any)
+            await expect(submitCode(validRequest)).rejects.toMatchObject({
+                statusCode: 403,
+                code: 'VIP_REQUIRED',
+            })
+            expect(createSubmission).not.toHaveBeenCalled()
+
+            vi.mocked(getVipStatus).mockResolvedValue({ active: true, expiresAt: null })
+            await expect(submitCode(validRequest)).resolves.toMatchObject({ status: 'PENDING' })
         })
 
         it('calls createSubmission with sanitized input', async () => {

@@ -18,6 +18,22 @@ export function requireAuth(req: Request, res: Response, next: NextFunction): vo
     next()
 }
 
+export function optionalAuth(req: Request, res: Response, next: NextFunction): void {
+    const accessToken = getAccessToken(req)
+    if (!accessToken) {
+        next()
+        return
+    }
+
+    const payload = verifyAccessToken(accessToken)
+    if (!payload) {
+        res.status(401).json({ error: 'Unauthorized' })
+        return
+    }
+    req.auth = payload
+    next()
+}
+
 export async function requireAdmin(req: Request, res: Response, next: NextFunction): Promise<void> {
     if (!req.auth) {
         res.status(401).json({ error: 'Unauthorized' })

@@ -41,10 +41,11 @@ export async function createSubmission(input: CreateSubmissionInput) {
  * Chuyển submission sang RUNNING khi worker bắt đầu xử lý.
  */
 export async function markSubmissionRunning(submissionId: string) {
-    return prisma.submission.update({
-        where: { id: submissionId },
+    const result = await prisma.submission.updateMany({
+        where: { id: submissionId, status: SubmissionStatus.PENDING },
         data: { status: SubmissionStatus.RUNNING },
     })
+    return result.count === 1
 }
 
 /**
@@ -57,14 +58,17 @@ export async function saveSubmissionResult(
 ) {
     return prisma.$transaction(async (tx) => {
         // 1. Cập nhật submission
-        await tx.submission.update({
-            where: { id: submissionId },
+        const updated = await tx.submission.updateMany({
+            where: { id: submissionId, status: SubmissionStatus.RUNNING },
             data: {
                 status: judgeResult.status,
                 score: judgeResult.score,
                 result: judgeResult.detail as object,   // Json field
             },
         })
+        if (updated.count !== 1) {
+            return false
+        }
 
         // 2. Ghi ExecutionLog cho từng test case
         if (judgeResult.detail.length > 0) {
@@ -78,6 +82,7 @@ export async function saveSubmissionResult(
                 })),
             })
         }
+        return true
     })
 }
 
@@ -85,13 +90,17 @@ export async function saveSubmissionResult(
  * Chuyển về RUNTIME_ERROR khi worker gặp lỗi không mong muốn.
  */
 export async function markSubmissionFailed(submissionId: string, errorMessage: string) {
-    return prisma.submission.update({
-        where: { id: submissionId },
+    const result = await prisma.submission.updateMany({
+        where: {
+            id: submissionId,
+            status: { in: [SubmissionStatus.PENDING, SubmissionStatus.RUNNING] },
+        },
         data: {
             status: SubmissionStatus.SYSTEM_ERROR,
             result: { error: errorMessage },
         },
     })
+    return result.count === 1
 }
 
 /**

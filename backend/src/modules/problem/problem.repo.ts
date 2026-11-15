@@ -1,6 +1,7 @@
 import { prisma } from '../../shared/db.js'
 import type { Prisma } from '../../generated/prisma/client.js'
 import { SubmissionStatus } from '../../generated/prisma/client.js'
+import { ProblemStatus } from '../../generated/prisma/client.js'
 import type { CreateProblemInput, UpdateProblemInput } from './problem.schema.js'
 
 export async function getProblemById(id: string) {
@@ -9,7 +10,8 @@ export async function getProblemById(id: string) {
         include: {
             testcases: {
                 where: { isHidden: false } // Chỉ lấy public testcases cho client
-            }
+            },
+            companyProblems: { include: { company: { select: { id: true, name: true, slug: true } } } },
         }
     })
 }
@@ -20,12 +22,71 @@ export async function getAllProblems() {
             id: true,
             title: true,
             difficulty: true,
+            status: true,
             image: true,
             tags: true,
             topics: true,
             starterCode: true,
+            isVip: true,
+            companyProblems: { include: { company: { select: { id: true, name: true, slug: true } } } },
         }
     })
+}
+
+export interface ProblemPageQuery {
+    search?: string
+    difficulty?: string
+    tag?: string
+    page: number
+    limit: number
+    companySlug?: string
+}
+
+export async function getProblemPage(query: ProblemPageQuery) {
+    const where: Prisma.ProblemWhereInput = {}
+    where.status = ProblemStatus.PUBLISHED
+    if (query.search) {
+        where.title = { contains: query.search, mode: 'insensitive' }
+    }
+    if (query.difficulty) {
+        where.difficulty = query.difficulty
+    }
+    if (query.tag) {
+        where.tags = { has: query.tag }
+    }
+    if (query.companySlug) {
+        where.companyProblems = { some: { company: { slug: query.companySlug } } }
+    }
+
+    const [items, total] = await Promise.all([
+        prisma.problem.findMany({
+            where,
+            skip: (query.page - 1) * query.limit,
+            take: query.limit,
+            orderBy: { title: 'asc' },
+            select: {
+                id: true,
+                title: true,
+                difficulty: true,
+                tags: true,
+                topics: true,
+                isVip: true,
+                companyProblems: { include: { company: { select: { id: true, name: true, slug: true } } } },
+            },
+        }),
+        prisma.problem.count({ where }),
+    ])
+    const acceptanceRates = await getAcceptanceRates(items.map((problem) => problem.id))
+
+    return {
+        items: items.map((problem) => ({
+            ...problem,
+            acceptanceRate: acceptanceRates.get(problem.id) ?? null,
+        })),
+        page: query.page,
+        limit: query.limit,
+        total,
+    }
 }
 
 export async function getProblemByIdWithAllTestcases(id: string) {
@@ -33,8 +94,14 @@ export async function getProblemByIdWithAllTestcases(id: string) {
         where: { id },
         include: {
             testcases: true,
+            companyProblems: { include: { company: { select: { id: true, name: true, slug: true } } } },
         }
     })
+}
+
+export async function getCompaniesByIds(ids: string[]) {
+    if (ids.length === 0) return []
+    return prisma.company.findMany({ where: { id: { in: ids } }, select: { id: true } })
 }
 
 
@@ -43,9 +110,16 @@ export async function createProblem(data: CreateProblemInput) {
         title: data.title,
         description: data.description,
         difficulty: data.difficulty,
+        ...(data.status ? { status: data.status } : {}),
+        isVip: data.isVip ?? false,
         testcases: {
             create: data.testcases
-        }
+        },
+        ...(data.companyIds ? {
+            companyProblems: {
+                create: data.companyIds.map((companyId) => ({ company: { connect: { id: companyId } } })),
+            },
+        } : {}),
     }
 
     if (data.image !== undefined) {
@@ -86,6 +160,12 @@ export async function updateProblem(id: string, data: UpdateProblemInput) {
             updateData.difficulty = data.difficulty
         }
 
+        if (data.status !== undefined) {
+            updateData.status = data.status
+        }
+        if (data.isVip !== undefined) {
+            updateData.isVip = data.isVip
+        }
         if (data.image !== undefined) {
             updateData.image = data.image
         }
@@ -100,6 +180,13 @@ export async function updateProblem(id: string, data: UpdateProblemInput) {
 
         if (data.starterCode !== undefined) {
             updateData.starterCode = data.starterCode as Prisma.InputJsonValue
+        }
+
+        if (data.companyIds !== undefined) {
+            updateData.companyProblems = {
+                deleteMany: {},
+                create: data.companyIds.map((companyId) => ({ company: { connect: { id: companyId } } })),
+            }
         }
 
         // If testcases are provided, delete dependent logs before replacing them.
@@ -134,6 +221,9 @@ export async function deleteProblem(id: string) {
         await tx.submission.deleteMany({
             where: { problemId: id }
         })
+        await tx.communitySolution.deleteMany({
+            where: { problemId: id }
+        })
         return tx.problem.delete({
             where: { id }
         })
@@ -149,7 +239,13 @@ export async function getAcceptanceRates(problemIds: string[]): Promise<Map<stri
         by: ['problemId', 'status'],
         where: {
             problemId: { in: problemIds },
-            status: { notIn: [SubmissionStatus.PENDING, SubmissionStatus.RUNNING] },
+            status: {
+                notIn: [
+                    SubmissionStatus.PENDING,
+                    SubmissionStatus.RUNNING,
+                    SubmissionStatus.SYSTEM_ERROR,
+                ],
+            },
         },
         _count: { _all: true },
     })

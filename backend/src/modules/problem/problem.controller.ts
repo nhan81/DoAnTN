@@ -2,15 +2,56 @@ import { Router } from 'express'
 import type { Request, Response } from 'express'
 import * as problemRequestService from './problem.request.service.js'
 import * as problemService from './problem.service.js'
-import { requireAdmin, requireAuth } from '../auth/auth.middleware.js'
-import { assertUuid } from './problem.request.errors.js'
+import { optionalAuth, requireAdmin, requireAuth } from '../auth/auth.middleware.js'
+import { assertUuid, ProblemRequestError } from './problem.request.errors.js'
+import { ProblemStatus } from '../../generated/prisma/client.js'
+import { PROBLEM_STATUSES } from './problem.schema.js'
 import { getErrorMessage } from '../../shared/utils.js'
 import { enrichProblemResponseWithImageUrls } from './problem.response.service.js'
+import { runProblemCode } from '../execution/run.service.js'
+import {
+    consumeSubmissionRateLimitToken,
+    validateSubmissionRequestBody,
+} from '../submission/submission.security.js'
 
 const router: Router = Router()
 
 router.get('/admin/access', requireAuth, requireAdmin, (_req: Request, res: Response) => {
     res.json({ allowed: true })
+})
+
+router.get('/admin/list', requireAuth, requireAdmin, async (_req: Request, res: Response) => {
+    try {
+        res.json(await problemService.getAllProblems())
+    } catch (error) {
+        res.status(500).json({ error: getErrorMessage(error) })
+    }
+})
+
+router.get('/admin/:id', requireAuth, requireAdmin, async (req: Request, res: Response) => {
+    try {
+        const id = assertUuid(req.params.id, 'problemId')
+        const problem = await problemService.getProblemForManagement(id)
+        res.json(enrichProblemResponseWithImageUrls(problem))
+    } catch (error) {
+        res.status(problemRequestService.resolveProblemRequestErrorStatusCode(error)).json({ error: getErrorMessage(error) })
+    }
+})
+
+router.patch('/:id/status', requireAuth, requireAdmin, async (req: Request, res: Response) => {
+    try {
+        const id = assertUuid(req.params.id, 'problemId')
+        const status = typeof req.body?.status === 'string' ? req.body.status.toUpperCase() : ''
+        if (!PROBLEM_STATUSES.includes(status as (typeof PROBLEM_STATUSES)[number])) {
+            throw new ProblemRequestError(`status must be one of: ${PROBLEM_STATUSES.join(', ')}`)
+        }
+
+        const problem = await problemService.updateProblemStatus(id, status as ProblemStatus)
+        res.json(enrichProblemResponseWithImageUrls(problem))
+    } catch (error) {
+        res.status(problemRequestService.resolveProblemRequestErrorStatusCode(error))
+            .json({ error: getErrorMessage(error) })
+    }
 })
 
 /**
@@ -25,8 +66,32 @@ router.get('/admin/access', requireAuth, requireAdmin, (_req: Request, res: Resp
  */
 router.get('/', async (req: Request, res: Response) => {
     try {
-        const problems = await problemService.getAllProblems()
-        res.json(problems)
+        const page = readPositiveIntegerQuery(req.query.page, 1)
+        const limit = readPositiveIntegerQuery(req.query.limit, 20)
+        const difficulty = readStringQuery(req.query.difficulty)?.toUpperCase()
+        const search = readStringQuery(req.query.q)?.trim()
+        const tag = readStringQuery(req.query.tag)?.trim()
+
+        if (page === null || limit === null || limit > 100) {
+            res.status(400).json({ error: 'page must be positive and limit must be between 1 and 100' })
+            return
+        }
+        if (difficulty && !['EASY', 'MEDIUM', 'HARD'].includes(difficulty)) {
+            res.status(400).json({ error: 'difficulty must be EASY, MEDIUM, or HARD' })
+            return
+        }
+        if ((search?.length ?? 0) > 120 || (tag?.length ?? 0) > 80) {
+            res.status(400).json({ error: 'q must be at most 120 characters and tag at most 80 characters' })
+            return
+        }
+
+        res.json(await problemService.getProblemPage({
+            page,
+            limit,
+            ...(search ? { search } : {}),
+            ...(difficulty ? { difficulty } : {}),
+            ...(tag ? { tag } : {}),
+        }))
     } catch (err: unknown) {
         res.status(500).json({ error: getErrorMessage(err) })
     }
@@ -75,13 +140,63 @@ router.get('/images/url', async (req: Request, res: Response) => {
  *       200:
  *         description: Tra ve thong tin bai toan va danh sach public testcases.
  */
-router.get('/:id', async (req: Request, res: Response) => {
+router.get('/:id', optionalAuth, async (req: Request, res: Response) => {
     try {
         const id = assertUuid(req.params.id, 'problemId')
-        const problem = await problemService.getProblemDetail(id)
+        const problem = await problemService.getProblemDetailForUser(id, req.auth?.userId)
         res.json(enrichProblemResponseWithImageUrls(problem))
     } catch (err: unknown) {
-        res.status(problemRequestService.resolveProblemRequestErrorStatusCode(err)).json({ error: getErrorMessage(err) })
+        res.status(problemRequestService.resolveProblemRequestErrorStatusCode(err)).json({
+            error: getErrorMessage(err),
+            ...(err instanceof ProblemRequestError ? { code: err.code } : {}),
+        })
+    }
+})
+
+router.post('/:id/run', requireAuth, async (req: Request, res: Response, next) => {
+    try {
+        if (!req.is(['application/json', 'application/*+json'])) {
+            res.status(415).json({ error: 'Content-Type must be application/json', code: 'UNSUPPORTED_MEDIA_TYPE' })
+            return
+        }
+
+        const problemId = assertUuid(req.params.id, 'problemId')
+        const request = validateSubmissionRequestBody({
+            problemId,
+            language: req.body?.language,
+            code: req.body?.code,
+        })
+
+        let decision: { allowed: boolean; retryAfterSeconds: number }
+        try {
+            const forwardedFor = req.get('x-forwarded-for')
+            const clientIp = forwardedFor?.split(',')[0]?.trim() || req.ip || req.socket.remoteAddress || 'unknown'
+            decision = await consumeSubmissionRateLimitToken(`${clientIp}:${req.auth!.userId}`)
+        } catch (error) {
+            console.error('[RunCode] Rate limiter unavailable:', error)
+            res.status(503).json({ error: 'Run Code is temporarily unavailable. Please retry.', code: 'RUN_RATE_LIMITER_UNAVAILABLE' })
+            return
+        }
+
+        if (!decision.allowed) {
+            res.setHeader('Retry-After', String(decision.retryAfterSeconds))
+            res.status(429).json({
+                error: `Too many executions. Please retry in ${decision.retryAfterSeconds} seconds.`,
+                code: 'RUN_RATE_LIMITED',
+            })
+            return
+        }
+
+        const result = await runProblemCode(
+            problemId,
+            request.language,
+            request.code,
+            req.body?.testCases,
+            req.auth!.userId,
+        )
+        res.json(result)
+    } catch (error) {
+        next(error)
     }
 })
 
@@ -243,3 +358,14 @@ router.delete('/:id', requireAuth, requireAdmin, async (req: Request, res: Respo
 })
 
 export default router
+
+function readStringQuery(value: unknown): string | undefined {
+    return typeof value === 'string' ? value : undefined
+}
+
+function readPositiveIntegerQuery(value: unknown, fallback: number): number | null {
+    if (value === undefined) return fallback
+    if (typeof value !== 'string' || !/^[1-9]\d*$/.test(value)) return null
+    const parsed = Number(value)
+    return Number.isSafeInteger(parsed) ? parsed : null
+}

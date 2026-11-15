@@ -74,9 +74,9 @@ describe('startSubmissionWorker()', () => {
     beforeEach(() => {
         vi.clearAllMocks()
         vi.mocked(getTestCasesByProblemId).mockResolvedValue(mockTestCases as any)
-        vi.mocked(markSubmissionRunning).mockResolvedValue(undefined as any)
+        vi.mocked(markSubmissionRunning).mockResolvedValue(true as any)
         vi.mocked(markSubmissionFailed).mockResolvedValue(undefined as any)
-        vi.mocked(saveSubmissionResult).mockResolvedValue(undefined as any)
+        vi.mocked(saveSubmissionResult).mockResolvedValue(true as any)
         vi.mocked(executeCode).mockResolvedValue(mockExecutionResult as any)
         vi.mocked(judge).mockReturnValue(mockJudgeResult as any)
         vi.mocked(consumeQueue).mockResolvedValue(undefined as any)
@@ -97,9 +97,9 @@ describe('handleSubmissionJob()', () => {
     beforeEach(() => {
         vi.clearAllMocks()
         vi.mocked(getTestCasesByProblemId).mockResolvedValue(mockTestCases as any)
-        vi.mocked(markSubmissionRunning).mockResolvedValue(undefined as any)
+        vi.mocked(markSubmissionRunning).mockResolvedValue(true as any)
         vi.mocked(markSubmissionFailed).mockResolvedValue(undefined as any)
-        vi.mocked(saveSubmissionResult).mockResolvedValue(undefined as any)
+        vi.mocked(saveSubmissionResult).mockResolvedValue(true as any)
         vi.mocked(executeCode).mockResolvedValue(mockExecutionResult as any)
         vi.mocked(judge).mockReturnValue(mockJudgeResult as any)
         vi.mocked(consumeQueue).mockResolvedValue(undefined as any)
@@ -114,7 +114,7 @@ describe('handleSubmissionJob()', () => {
         const callOrder: string[] = []
         vi.mocked(markSubmissionRunning).mockImplementation(async () => {
             callOrder.push('markRunning')
-            return undefined as any
+            return true as any
         })
         vi.mocked(executeCode).mockImplementation(async () => {
             callOrder.push('executeCode')
@@ -152,6 +152,15 @@ describe('handleSubmissionJob()', () => {
             'sub-001',
             mockJudgeResult,
         )
+    })
+
+    it('does not execute a duplicate or already completed submission', async () => {
+        vi.mocked(markSubmissionRunning).mockResolvedValue(false as any)
+
+        await runHandler()
+
+        expect(executeCode).not.toHaveBeenCalled()
+        expect(getTestCasesByProblemId).not.toHaveBeenCalled()
     })
 
     it('does not mark the submission as failed when execution succeeds', async () => {

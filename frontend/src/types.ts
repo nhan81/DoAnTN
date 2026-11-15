@@ -10,6 +10,16 @@ export type Problem = {
   description: string
   imageUrl?: string | null
   examples: { input: string; output: string }[]
+  isVip?: boolean
+  companies?: { id: string; name: string; slug: string }[]
+}
+
+export type Company = {
+  id: string
+  name: string
+  slug: string
+  description: string | null
+  logoUrl: string | null
 }
 
 export type CommunitySolution = {

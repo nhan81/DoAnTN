@@ -9,9 +9,10 @@ type AuthPageProps = {
   onSubmit: (email: string, password: string) => Promise<void>
   locale: Locale
   onLocaleChange: (locale: Locale) => void
+  onBrowseAsGuest: () => void
 }
 
-export function AuthPage({ mode, onModeChange, onSubmit, locale, onLocaleChange }: AuthPageProps) {
+export function AuthPage({ mode, onModeChange, onSubmit, locale, onLocaleChange, onBrowseAsGuest }: AuthPageProps) {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
@@ -55,6 +56,7 @@ export function AuthPage({ mode, onModeChange, onSubmit, locale, onLocaleChange 
             {error && <p className="auth-error" role="alert">{error}</p>}
             <button className="auth-submit" type="submit" disabled={isSubmitting}>{localize(locale, isSubmitting ? 'Connecting...' : mode === 'login' ? 'Continue to workspace' : 'Create account', isSubmitting ? 'Đang kết nối...' : mode === 'login' ? 'Vào không gian luyện tập' : 'Tạo tài khoản')} <span>→</span></button>
           </form>
+          <button className="guest-browse-button" type="button" onClick={onBrowseAsGuest}>{localize(locale, 'Browse problems as a guest', 'Xem bài tập với tư cách khách')}</button>
           <p className="auth-legal">{localize(locale, 'By continuing, you agree to our', 'Khi tiếp tục, bạn đồng ý với')} <a href="#terms">{localize(locale, 'Terms of Service', 'Điều khoản dịch vụ')}</a> {localize(locale, 'and', 'và')} <a href="#privacy">{localize(locale, 'Privacy Policy', 'Chính sách quyền riêng tư')}</a>.</p>
         </div>
       </section>

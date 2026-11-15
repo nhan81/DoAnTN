@@ -1,7 +1,15 @@
 import 'dotenv/config'
 import { disconnectDB, prisma } from './shared/db.js'
 
-const seedProblems = [
+const seedProblems: {
+    title: string
+    description: string
+    difficulty: string
+    tags: string[]
+    topics: string[]
+    starterCode: Record<string, string>
+    testcases: { input: string; expected: string; isHidden: boolean }[]
+}[] = [
     {
         title: 'Two Sum',
         description: 'Given an array of integers nums and an integer target, return indices of the two numbers such that they add up to target.',
@@ -58,19 +66,24 @@ const seedProblems = [
         },
         testcases: [{ input: '[[1,4,5],[1,3,4],[2,6]]', expected: '[1,1,2,3,4,4,5,6]', isHidden: false }],
     },
-] as const
+]
 
 async function main() {
     for (const problem of seedProblems) {
         const { testcases, ...problemData } = problem
         const existing = await prisma.problem.findFirst({ where: { title: problem.title }, select: { id: true } })
         if (existing) {
-            await prisma.problem.update({ where: { id: existing.id }, data: { starterCode: problemData.starterCode } })
+            await prisma.problem.update({
+                where: { id: existing.id },
+                data: { starterCode: problemData.starterCode, status: 'PUBLISHED' },
+            })
             console.log(`[Seed] Updated "${problem.title}" (${existing.id})`)
             continue
         }
 
-        const created = await prisma.problem.create({ data: { ...problemData, testcases: { create: testcases } } })
+        const created = await prisma.problem.create({
+            data: { ...problemData, status: 'PUBLISHED', testcases: { create: testcases } },
+        })
         console.log(`[Seed] Created "${created.title}" (${created.id})`)
     }
 }

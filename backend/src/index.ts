@@ -14,6 +14,9 @@ import problemRouter from './modules/problem/problem.controller.js'
 import authRouter from './modules/auth/auth.controller.js'
 import solutionRouter from './modules/solution/solution.controller.js'
 import discussionRouter from './modules/discussion/discussion.controller.js'
+import vipRouter from './modules/vip/vip.controller.js'
+import vnpayRouter from './modules/vip/vnpay.controller.js'
+import companyRouter from './modules/company/company.controller.js'
 import {
     apiErrorHandler,
     applySecurityHeaders,
@@ -74,6 +77,9 @@ app.use('/swagger', swaggerUi.serve, swaggerUi.setup(swaggerSpec))
 
 app.use('/api/submissions', submissionRouter)
 app.use('/api/problems', problemRouter)
+app.use('/api/vip', vipRouter)
+app.use('/api/payments', vnpayRouter)
+app.use('/api/companies', companyRouter)
 app.use('/api/auth', authRouter)
 app.use('/api', discussionRouter)
 app.use('/api', solutionRouter)
